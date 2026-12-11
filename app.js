@@ -128,7 +128,7 @@ function randomEndgame(mode,d){
 let seen=new Set();try{seen=new Set(JSON.parse(localStorage.getItem('chesslab-seen')||'[]'))}catch{}
 function remember(fen){seen.add(fen.split(' ').slice(0,4).join(' '));try{localStorage.setItem('chesslab-seen',JSON.stringify([...seen].slice(-500)))}catch{}}
 const fresh=g=>!seen.has(g.fen().split(' ').slice(0,4).join(' '));
-function setBusy(v){busy=v;for(const id of ['new','reset','hint','solution'])$(id).disabled=v}
+function setBusy(v){busy=v;$('new').disabled=v||!worker;for(const id of ['reset','hint','solution'])$(id).disabled=v||!puzzle}
 async function generate(){
  if(busy)return;setBusy(true);finished=true;selected=null;puzzle=null;
  const mode=$('mode').value,d=+$('difficulty').value,depth=[10,13,16][d];
@@ -202,11 +202,11 @@ async function clickSquare(sq){
 function win(){finished=true;stats.solved++;stats.streak++;save();msg('Correct! Puzzle solved. Generate another or retry.')}
 $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
-$('hint').onclick=()=>{if(!busy&&puzzle&&!finished){selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')}};
+$('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')}};
 $('solution').onclick=async()=>{
  if(busy||!puzzle)return;
  const g=new Chess(finished?puzzle.fen:game.fen()),line=[];
- const pv=puzzle.mode==='opening'?[puzzle.accepted[0]]:puzzle.rows[0].pv;
+ const pv=puzzle.mode==='opening'||!puzzle.rows?.length?[puzzle.accepted[0]]:puzzle.rows[0].pv;
  finished=true;setBusy(true);
  try{
   for(const s of pv.slice(0,12)){
