@@ -1,8 +1,14 @@
 const $=id=>document.getElementById(id);
 const msg=s=>$('message').textContent=s;
 const cdn='https://cdn.jsdelivr.net/npm/';
-const sf=cdn+'stockfish@19.0.1/bin/stockfish-19-lite-single';
+const sfSources=[
+ './engine/stockfish-19-lite-single',
+ 'https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-lite-single',
+ 'https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single'
+];
+const pieceSources=['https://assets-themes.chess.com/image/ejgfv/150/','https://images.chesscomfiles.com/chess-themes/pieces/neo/150/'];
 const lib=cdn+'chess.js@1.4.0/dist/esm/chess.js';
+let engineReject;
 let Chess,worker,listener,game,puzzle,selected,flipped=false,busy=false,finished=false;
 let stats={solved:0,attempts:0,streak:0};
 try{Object.assign(stats,JSON.parse(localStorage.getItem('chesslab-stats')||'{}'))}catch{}
@@ -20,43 +26,66 @@ function render(){
  let targets=selected?game.moves({square:selected,verbose:true}).map(m=>m.to):[];
  for(const rank of ranks)for(const file of files){
   const sq=file+rank,p=game.get(sq),b=document.createElement('button');
-  b.className='sq '+((file.charCodeAt(0)+Number(rank))%2?'dark':'light')+(p?(p.color==='w'?' white':' black'):'')+(selected===sq?' selected':'')+(targets.includes(sq)?' legal':'');
-  b.textContent=p?pieces[p.type]:'';
+  b.className='sq '+((file.charCodeAt(0)+Number(rank))%2?'light':'dark')+(p?(p.color==='w'?' white':' black'):'')+(selected===sq?' selected':'')+(targets.includes(sq)?' legal':'');
+  if(p){
+   b.classList.add('occupied');
+   const img=document.createElement('img');img.className='piece-image';img.alt='';img.draggable=false;
+   let source=0;const load=()=>{img.src=pieceSources[source]+p.color+p.type+'.png'};
+   img.onerror=()=>{if(++source<pieceSources.length)load();else{img.remove();b.append(document.createTextNode(pieces[p.type]))}};
+   b.append(img);load();
+  }
   b.setAttribute('aria-label',sq+(p?' '+p.color+' '+p.type:''));
-  if(file===files[0]||rank===ranks[7]){const c=document.createElement('span');c.className='coord';c.textContent=sq;b.append(c)}
+  if(file===files[0]){const c=document.createElement('span');c.className='coord rank';c.textContent=rank;b.append(c)}
+  if(rank===ranks[7]){const c=document.createElement('span');c.className='coord file';c.textContent=file;b.append(c)}
   b.onclick=()=>clickSquare(sq);$('board').append(b);
  }
  $('turn').textContent=(game.turn()==='w'?'White':'Black')+' to move';
  $('history').textContent=game.history().join(' ')||'No moves yet';
 }
-async function cached(url){
- let cache;try{cache=await caches.open('chesslab-deps-v1');const hit=await cache.match(url);if(hit)return hit}catch{}
- const res=await fetch(url);if(!res.ok)throw Error('Download failed: '+url);
+async function cached(url,check){
+ let cache;try{cache=await caches.open('chesslab-deps-v1');const hit=await cache.match(url);if(hit&&(!check||await check(hit.clone())))return hit}catch{}
+ const res=await fetch(url,{signal:AbortSignal.timeout(20000)});if(!res.ok||check&&!(await check(res.clone())))throw Error('Invalid or unavailable download: '+url);
  if(cache)try{await cache.put(url,res.clone())}catch{}return res;
 }
 function command(lines,end,timeout=30000){
  return new Promise((resolve,reject)=>{
-  let output=[];let timer=setTimeout(()=>{listener=null;reject(Error('Engine timeout; reload to restart'))},timeout);
-  listener=line=>{output.push(line);if(end(line)){clearTimeout(timer);listener=null;resolve(output)}};
+  let output=[];const fail=e=>{clearTimeout(timer);listener=null;engineReject=null;reject(e)};let timer=setTimeout(()=>fail(Error('Engine timeout')),timeout);engineReject=fail;
+  listener=line=>{output.push(line);if(end(line)){clearTimeout(timer);listener=null;engineReject=null;resolve(output)}};
   for(const line of lines)worker.postMessage(line);
  });
 }
+let engineURLs=[];
+async function validWasm(res){const a=new Uint8Array(await res.arrayBuffer());return a.length>8&&a[0]===0&&a[1]===97&&a[2]===115&&a[3]===109}
+async function validScript(res){const t=await res.text();return t.length>1000&&!/^\s*</.test(t)}
+function cleanEngine(){worker?.terminate();worker=null;for(const u of engineURLs)URL.revokeObjectURL(u);engineURLs=[]}
+async function startEngine(){
+ const errors=[];
+ for(const base of sfSources){
+  try{
+   $('engine').textContent='Loading Stockfish…';
+   const [script,wasm]=await Promise.all([cached(base+'.js',validScript),cached(base+'.wasm',validWasm)]);
+   const wasmURL=URL.createObjectURL(new Blob([await wasm.arrayBuffer()],{type:'application/wasm'}));
+   const engineURL=URL.createObjectURL(new Blob([await script.text()],{type:'text/javascript'}));
+   engineURLs=[engineURL,wasmURL];
+   worker=new Worker(engineURL+'#'+encodeURIComponent(wasmURL));
+   worker.onmessage=e=>{for(const line of String(e.data).split(/\r?\n/))listener?.(line.trim())};
+   worker.onerror=e=>{engineReject?.(Error(e.message||'Worker failed'))};
+   await command(['uci'],s=>s==='uciok',20000);
+   await command(['setoption name Hash value 16','isready'],s=>s==='readyok',20000);
+   return;
+  }catch(e){errors.push(base+': '+e.message);cleanEngine()}
+ }
+ throw Error('Stockfish could not initialize from any source. '+errors.join(' | '));
+}
 async function init(){
+ $('retry-engine').hidden=true;$('new').disabled=true;cleanEngine();
  try{
- const js=await cached(lib);const mod=URL.createObjectURL(await js.blob());Chess=(await import(mod)).Chess;URL.revokeObjectURL(mod);
- game=new Chess();render();
+ if(!Chess){const js=await cached(lib);const mod=URL.createObjectURL(await js.blob());Chess=(await import(mod)).Chess;URL.revokeObjectURL(mod);
+ game=new Chess();render();}
  $('engine').textContent='Checking Stockfish cache…';
- const [script,wasm]=await Promise.all([cached(sf+'.js'),cached(sf+'.wasm')]);
- const wasmURL=URL.createObjectURL(new Blob([await wasm.arrayBuffer()],{type:'application/wasm'}));
- // The Stockfish worker uses its URL fragment as the encoded WASM location.
- const engineURL=URL.createObjectURL(new Blob([await script.text()],{type:'text/javascript'}));
- worker=new Worker(engineURL+'#'+encodeURIComponent(wasmURL));
- worker.onmessage=e=>{for(const line of String(e.data).split(/\r?\n/))listener?.(line)};
- worker.onerror=e=>{$('engine').textContent='Engine error';msg(e.message||'Engine failed to load')};
- await command(['uci'],s=>s==='uciok',60000);
- await command(['setoption name Hash value 16','isready'],s=>s==='readyok');
+ await startEngine();
  $('engine').textContent='Stockfish 19 Lite · ready';$('new').disabled=false;msg('Choose a training mode and generate a puzzle.');
- }catch(e){$('engine').textContent='Unavailable';msg(e.message+' — reload to retry.')}
+ }catch(e){$('engine').textContent='Unavailable';$('retry-engine').hidden=false;msg(e.message+' — use Retry engine.')}
 }
 async function analyze(g,depth=10,n=3){
  const lines=await command(['setoption name MultiPV value '+Math.min(n,g.moves().length),'position fen '+g.fen(),'go depth '+depth],s=>s.startsWith('bestmove '));
@@ -160,4 +189,5 @@ $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
 $('hint').onclick=()=>{if(!busy&&puzzle&&!finished){selected=puzzle.accepted[0].slice(0,2);render();msg('Try moving the highlighted piece.')}};
 $('solution').onclick=()=>{if(!busy&&puzzle&&!finished){const g=clone(game);let line=[];const pv=puzzle.mode==='opening'?[puzzle.accepted[0]]:puzzle.rows[0].pv;for(const s of pv.slice(0,8)){try{line.push(play(g,s).san)}catch{break}}finished=true;stats.streak=0;save();msg('Solution: '+line.join(' '));}};
+$('retry-engine').onclick=init;
 init();
