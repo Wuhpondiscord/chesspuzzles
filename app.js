@@ -131,7 +131,7 @@ const fresh=g=>!seen.has(g.fen().split(' ').slice(0,4).join(' '));
 function setBusy(v){busy=v;for(const id of ['new','reset','hint','solution'])$(id).disabled=v}
 async function generate(){
  if(busy)return;setBusy(true);finished=true;selected=null;puzzle=null;
- const mode=$('mode').value,d=+$('difficulty').value,depth=[9,12,15][d];
+ const mode=$('mode').value,d=+$('difficulty').value,depth=[10,13,16][d];
  try{
  let candidate=null;
  if(mode==='opening'){
@@ -144,20 +144,21 @@ async function generate(){
  let g=seed();
  for(let i=0;i<150;i++){
  msg('Generating '+mode+' puzzle… candidate '+(i+1)+'/150');
- if(mode==='mate'||mode==='endgame')g=randomEndgame(mode,d);
+ if(mode==='endgame')g=randomEndgame(mode,d);
  else{
- if(g.isGameOver()||g.history().length>85)g=seed();
+ if(g.isGameOver()||g.history().length>(mode==='mate'?70:85))g=seed();
  const moves=g.moves({verbose:true});if(!moves.length){g=seed();continue}g.move(pick(moves));
- if(g.isGameOver()||g.history().length<10)continue;
+ if(g.isGameOver()||g.history().length<(mode==='mate'?18:10))continue;
+ if(mode==='mate'&&g.board().flat().filter(Boolean).length<8)continue;
  }
  if(!fresh(g))continue;
  if(mode==='defend'&&!g.isCheck())continue;
- if(mode==='mate'&&d===0&&!g.moves({verbose:true}).some(m=>m.san.endsWith('#')))continue;
+ 
  const rows=await analyze(g,mode==='mate'?Math.max(depth,13):depth);
  if(!rows.length)continue;
  const best=rows[0],gap=rows[1]?value(best)-value(rows[1]):99999;
  let ok=false,title='';
- if(mode==='mate'){ok=best.kind==='mate'&&best.score===[1,2,3][d];title='Find mate in '+[1,2,3][d]}
+ if(mode==='mate'){const length=Math.abs(best.score);ok=best.kind==='mate'&&length>=[1,2,3][d]&&length<=[4,6,8][d]&&(d===0||gap>=[0,25,50][d]);title='Find a forced checkmate'}
  if(mode==='defend'){ok=(best.kind==='cp'&&best.score>-600)&&(d===0||gap>=[0,50,100][d]);title='Escape check with the best defense'}
  if(mode==='tactic'){ok=gap>=[80,120,180][d]&&value(best)>-200;title='Find the strongest move'}
  if(mode==='endgame'){ok=best.kind==='mate'&&best.score>0;title='Convert a winning endgame'}
@@ -202,6 +203,18 @@ function win(){finished=true;stats.solved++;stats.streak++;save();msg('Correct! 
 $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
 $('hint').onclick=()=>{if(!busy&&puzzle&&!finished){selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')}};
-$('solution').onclick=()=>{if(!busy&&puzzle&&!finished){const g=clone(game);let line=[];const pv=puzzle.mode==='opening'?[puzzle.accepted[0]]:puzzle.rows[0].pv;for(const s of pv.slice(0,8)){try{line.push(play(g,s).san)}catch{break}}finished=true;stats.streak=0;save();msg('Solution: '+line.join(' '));}};
+$('solution').onclick=async()=>{
+ if(busy||!puzzle)return;
+ const g=new Chess(finished?puzzle.fen:game.fen()),line=[];
+ const pv=puzzle.mode==='opening'?[puzzle.accepted[0]]:puzzle.rows[0].pv;
+ finished=true;setBusy(true);
+ try{
+  for(const s of pv.slice(0,12)){
+   try{line.push(play(g,s).san);game=new Chess(g.fen());render();await new Promise(resolve=>setTimeout(resolve,450))}
+   catch{break}
+  }
+  stats.streak=0;save();msg('Solution: '+line.join(' ')+'. Retry to play it again.');
+ }finally{setBusy(false)}
+};
 $('retry-engine').onclick=init;
 init();
