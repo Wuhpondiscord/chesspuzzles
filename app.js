@@ -138,7 +138,12 @@ async function generateRated(){
   const url='./puzzles/packs/'+pack+'/'+band+'.json';
   const response=await fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(20000)});
   if(!response.ok)throw Error('Rated pack unavailable. Build the static packs from the Lichess export.');
-  const data=await response.json(),items=data.puzzles||[];
+  const data=await response.json();
+  const items=(data.puzzles||[]).filter(p=>{
+   if(pack!=='mates')return true;
+   const pieceCount=(p.fen.split(' ')[0].match(/[pnbrqk]/gi)||[]).length;
+   return pieceCount>=8&&p.moves.length>=4;
+  });
   if(!items.length)throw Error('This pack has no puzzles in this rating band yet. Try another band or pack.');
   const key=ratedSeenKey(pack,band);let seen=[];
   try{seen=JSON.parse(localStorage.getItem(key)||'[]')}catch{}
@@ -239,6 +244,8 @@ function advanceRated(){
 function win(){finished=true;stats.solved++;stats.streak++;save();msg('Correct! Puzzle solved. Generate another or retry.')}
 $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
 $('experience').onchange=()=>{$('rated-controls').hidden=$('experience').value!=='rated';$('generated-controls').hidden=$('experience').value!=='generated';$('task').textContent=$('experience').value==='rated'?'Rated Practice':'Generated Lab';msg($('experience').value==='rated'?'Choose a puzzle pack and rating band.':'Choose a Generated Lab activity.')};
+const refreshRated=()=>{if($('experience').value==='rated'&&Chess)generateRated()};
+$('rated-pack').onchange=refreshRated;$('rating-band').onchange=refreshRated;
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
 $('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')};
 $('solution').onclick=async()=>{
