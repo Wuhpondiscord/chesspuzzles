@@ -9,7 +9,7 @@ const sfSources=[
 const pieceSources=['https://assets-themes.chess.com/image/ejgfv/150/','https://images.chesscomfiles.com/chess-themes/pieces/neo/150/'];
 const lib=cdn+'chess.js@1.4.0/dist/esm/chess.js';
 let engineReject;
-let Chess,worker,listener,game,puzzle,selected,flipped=false,busy=false,finished=false;
+let Chess,worker,listener,game,puzzle,selected,hintedTarget,flipped=false,busy=false,finished=false;
 let stats={solved:0,attempts:0,streak:0};
 try{Object.assign(stats,JSON.parse(localStorage.getItem('chesslab-stats')||'{}'))}catch{}
 function save(){for(const k of Object.keys(stats))$(k).textContent=stats[k];try{localStorage.setItem('chesslab-stats',JSON.stringify(stats))}catch{}}
@@ -26,7 +26,7 @@ function render(){
  let targets=selected?game.moves({square:selected,verbose:true}).map(m=>m.to):[];
  for(const rank of ranks)for(const file of files){
   const sq=file+rank,p=game.get(sq),b=document.createElement('button');
-  b.className='sq '+((file.charCodeAt(0)+Number(rank))%2?'light':'dark')+(p?(p.color==='w'?' white':' black'):'')+(selected===sq?' selected':'')+(targets.includes(sq)?' legal':'');
+  b.className='sq '+((file.charCodeAt(0)+Number(rank))%2?'light':'dark')+(p?(p.color==='w'?' white':' black'):'')+(selected===sq?' selected':'')+(hintedTarget===sq?' hint-target':'')+(targets.includes(sq)?' legal':'');
   if(p){
    b.classList.add('occupied');
    const img=document.createElement('img');img.className='piece-image';img.alt='';img.draggable=false;
@@ -37,7 +37,13 @@ function render(){
   b.setAttribute('aria-label',sq+(p?' '+p.color+' '+p.type:''));
   if(file===files[0]){const c=document.createElement('span');c.className='coord rank';c.textContent=rank;b.append(c)}
   if(rank===ranks[7]){const c=document.createElement('span');c.className='coord file';c.textContent=file;b.append(c)}
-  b.onclick=()=>clickSquare(sq);$('board').append(b);
+  b.draggable=Boolean(p&&p.color===game.turn());
+  b.onclick=()=>clickSquare(sq);
+  b.ondragstart=e=>{if(busy||finished||!puzzle){e.preventDefault();return}selected=sq;e.dataTransfer?.setData('text/plain',sq);if(e.dataTransfer)e.dataTransfer.effectAllowed='move'};
+  b.ondragover=e=>{if(selected)e.preventDefault()};
+  b.ondrop=e=>{e.preventDefault();const from=e.dataTransfer?.getData('text/plain')||selected;if(from){selected=from;clickSquare(sq)}};
+  b.ondragend=()=>{if(!busy&&selected===sq){selected=null;render()}};
+  $('board').append(b);
  }
  $('turn').textContent=(game.turn()==='w'?'White':'Black')+' to move';
  $('history').textContent=game.history().join(' ')||'No moves yet';
@@ -80,12 +86,19 @@ async function startEngine(){
 async function init(){
  $('retry-engine').hidden=true;$('new').disabled=true;cleanEngine();
  try{
- if(!Chess){const js=await cached(lib);const mod=URL.createObjectURL(await js.blob());Chess=(await import(mod)).Chess;URL.revokeObjectURL(mod);
- game=new Chess();render();}
+  if(!Chess){const js=await cached(lib);const mod=URL.createObjectURL(await js.blob());Chess=(await import(mod)).Chess;URL.revokeObjectURL(mod);}
+  game=new Chess();render();
+ }catch(e){$('engine').textContent='Unavailable';msg('Chess.js could not load: '+e.message);return}
+ $('new').disabled=false;
  $('engine').textContent='Checking Stockfish cache…';
- await startEngine();
- $('engine').textContent='Stockfish 19 Lite · ready';$('new').disabled=false;msg('Choose a training mode and generate a puzzle.');
- }catch(e){$('engine').textContent='Unavailable';$('retry-engine').hidden=false;msg(e.message+' — use Retry engine.')}
+ try{
+  await startEngine();$('engine').textContent='Stockfish 19 Lite · ready';
+  msg('Rated Practice is ready. Generated analysis is available with Stockfish.');
+ }catch(e){
+  $('engine').textContent='Stockfish unavailable';$('retry-engine').hidden=false;
+  msg('Rated Practice and Opening Practice work without Stockfish. '+e.message);
+ }
+ $('new').disabled=false;
 }
 async function analyze(g,depth=10,n=3){
  const lines=await command(['setoption name MultiPV value '+Math.min(n,g.moves().length),'position fen '+g.fen(),'go depth '+depth],s=>s.startsWith('bestmove '));
@@ -115,17 +128,44 @@ function randomEndgame(mode,d){
 let seen=new Set();try{seen=new Set(JSON.parse(localStorage.getItem('chesslab-seen')||'[]'))}catch{}
 function remember(fen){seen.add(fen.split(' ').slice(0,4).join(' '));try{localStorage.setItem('chesslab-seen',JSON.stringify([...seen].slice(-500)))}catch{}}
 const fresh=g=>!seen.has(g.fen().split(' ').slice(0,4).join(' '));
-function setBusy(v){busy=v;for(const id of ['new','reset','hint','solution'])$(id).disabled=v}
-async function generate(){
+function setBusy(v){busy=v;$('new').disabled=v;for(const id of ['reset','hint','solution'])$(id).disabled=v||!puzzle}
+const packNames={mates:'Mates',mixed:'Mixed Tactics',defense:'Defense'};
+function ratedSeenKey(pack,band){return 'chesslab-rated-seen:'+pack+':'+band}
+async function generateRated(){
+ if(busy)return;setBusy(true);finished=true;selected=null;puzzle=null;
+ try{
+  const pack=$('rated-pack').value,band=$('rating-band').value;
+  const url='./puzzles/packs/'+pack+'/'+band+'.json';
+  const response=await fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(20000)});
+  if(!response.ok)throw Error('Rated pack unavailable. Build the static packs from the Lichess export.');
+  const data=await response.json(),items=data.puzzles||[];
+  if(!items.length)throw Error('This pack has no puzzles in this rating band yet. Try another band or pack.');
+  const key=ratedSeenKey(pack,band);let seen=[];
+  try{seen=JSON.parse(localStorage.getItem(key)||'[]')}catch{}
+  const unseen=items.filter(p=>!seen.includes(p.id));
+  const restarted=unseen.length===0,choice=pick(restarted?items:unseen);
+  const moves=choice.moves;
+  if(!Array.isArray(moves)||moves.length<2)throw Error('This rated puzzle has an invalid solution line.');
+  const position=new Chess(choice.fen);play(position,moves[0]);
+  const line=moves.slice(1);
+  puzzle={mode:'rated',isRated:true,id:choice.id,title:'Puzzle rating '+Number(choice.rating).toLocaleString()+' · '+packNames[pack],fen:position.fen(),solution:line,solutionIndex:0,accepted:[line[0]],initialAccepted:[line[0]],rows:[{pv:line}],initialRows:[{pv:line}],player:position.turn(),depth:0,rating:choice.rating,ratingDeviation:choice.ratingDeviation,themes:choice.themes,gameUrl:choice.gameUrl};
+  seen=restarted?[]:seen;seen.push(choice.id);try{localStorage.setItem(key,JSON.stringify(seen))}catch{}
+  restart();
+  msg((restarted?'Pack completed; beginning a fresh round. ':'')+'Find the best move. Puzzle rating '+Number(choice.rating).toLocaleString()+'.');
+ }catch(e){msg(e.message)}finally{setBusy(false)}
+}
+async function generate(){return $('experience').value==='rated'?generateRated():generateGenerated()}
+async function generateGenerated(){
  if(busy)return;setBusy(true);finished=true;selected=null;puzzle=null;
  const mode=$('mode').value,d=+$('difficulty').value,depth=[9,12,15][d];
  try{
+ if(mode!=='opening'&&!worker)throw Error('Generated Lab analysis needs Stockfish. Rated Practice and Opening Practice work without it.');
  let candidate=null;
  if(mode==='opening'){
  const name=$('opening').value==='random'?pick(Object.keys(openings)):$('opening').value;
  const line=pick(openings[name]).split(' ');let g=new Chess();
  const cutoff=Math.max(1,line.length-1);for(const m of line.slice(0,cutoff))g.move(m);
- const expected=clone(g).move(line[cutoff]);const rows=await analyze(g,depth);
+ const expected=clone(g).move(line[cutoff]);const rows=[{depth:0,kind:'cp',score:0,pv:[uci(expected)]}];
  candidate={g,rows,accepted:[uci(expected)],title:name+' · play the book move',mode};
  }else{
  let g=seed();
@@ -156,12 +196,13 @@ async function generate(){
  }
  if(!candidate)throw Error('No matching position found. Try again or select another difficulty.');
  puzzle={...candidate,fen:candidate.g.fen(),initialAccepted:candidate.accepted.slice(),initialRows:candidate.rows,depth,player:candidate.g.turn()};
- remember(puzzle.fen);restart();msg('Your move. Select a piece, then its destination.');
+ remember(puzzle.fen);restart();msg('Your move. Click a piece and its destination, or drag the piece to a square.');
  }catch(e){msg(e.message)}finally{setBusy(false)}
 }
-function restart(){if(!puzzle)return;game=new Chess(puzzle.fen);puzzle.accepted=puzzle.initialAccepted.slice();puzzle.rows=puzzle.initialRows;selected=null;finished=false;flipped=puzzle.player==='b';$('task').textContent=puzzle.title;render()}
+function restart(){if(!puzzle)return;game=new Chess(puzzle.fen);puzzle.accepted=puzzle.initialAccepted.slice();puzzle.rows=puzzle.initialRows;if(puzzle.isRated)puzzle.solutionIndex=0;selected=null;hintedTarget=null;finished=false;flipped=puzzle.player==='b';$('task').textContent=puzzle.title;render()}
 async function clickSquare(sq){
  if(busy||finished||!puzzle)return;
+ hintedTarget=null;
  const p=game.get(sq);
  if(p?.color===game.turn()){selected=selected===sq?null:sq;render();return}
  if(!selected)return;
@@ -171,6 +212,7 @@ async function clickSquare(sq){
  selected=null;render();stats.attempts++;
  if(!puzzle.accepted.includes(uci(m))){stats.streak=0;save();msg('Legal move, but not the target solution. Try again.');return}
  game.move(m);render();
+ if(puzzle.isRated){advanceRated();return}
  if(puzzle.mode!=='mate'||game.isCheckmate()){win();return}
  setBusy(true);
  try{
@@ -184,10 +226,31 @@ async function clickSquare(sq){
  msg('Correct. Opponent replied; find the next mating move.');
  }catch(e){finished=true;msg(e.message)}finally{save();setBusy(false)}
 }
+function advanceRated(){
+ puzzle.solutionIndex++;
+ if(puzzle.solutionIndex>=puzzle.solution.length){win();return}
+ try{
+  play(game,puzzle.solution[puzzle.solutionIndex++]);render();
+  if(puzzle.solutionIndex>=puzzle.solution.length){win();return}
+  puzzle.accepted=[puzzle.solution[puzzle.solutionIndex]];
+  msg('Correct. Opponent replied; continue the line.');
+ }catch(e){finished=true;msg('Solution line error: '+e.message)}
+}
 function win(){finished=true;stats.solved++;stats.streak++;save();msg('Correct! Puzzle solved. Generate another or retry.')}
 $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
+$('experience').onchange=()=>{$('rated-controls').hidden=$('experience').value!=='rated';$('generated-controls').hidden=$('experience').value!=='generated';$('task').textContent=$('experience').value==='rated'?'Rated Practice':'Generated Lab';msg($('experience').value==='rated'?'Choose a puzzle pack and rating band.':'Choose a Generated Lab activity.')};
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
-$('hint').onclick=()=>{if(!busy&&puzzle&&!finished){selected=puzzle.accepted[0].slice(0,2);render();msg('Try moving the highlighted piece.')}};
-$('solution').onclick=()=>{if(!busy&&puzzle&&!finished){const g=clone(game);let line=[];const pv=puzzle.mode==='opening'?[puzzle.accepted[0]]:puzzle.rows[0].pv;for(const s of pv.slice(0,8)){try{line.push(play(g,s).san)}catch{break}}finished=true;stats.streak=0;save();msg('Solution: '+line.join(' '));}};
+$('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')};
+$('solution').onclick=async()=>{
+ if(busy||!puzzle)return;
+ const g=new Chess(finished||puzzle.isRated?puzzle.fen:game.fen()),line=[];
+ const pv=puzzle.mode==='opening'||!puzzle.rows?.length?[puzzle.accepted[0]]:puzzle.rows[0].pv;
+ finished=true;setBusy(true);
+ try{
+  for(const s of pv.slice(0,12)){try{line.push(play(g,s).san);game=new Chess(g.fen());render();await new Promise(resolve=>setTimeout(resolve,450))}catch{break}}
+  stats.streak=0;save();msg('Solution: '+line.join(' ')+'. Retry to play it again.');
+ }finally{setBusy(false)}
+};
 $('retry-engine').onclick=init;
+$('experience').onchange();
 init();
