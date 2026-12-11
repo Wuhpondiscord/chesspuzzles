@@ -136,7 +136,8 @@ async function generateRated(){
  try{
   const pack=$('rated-pack').value,band=$('rating-band').value;
   const url='./puzzles/packs/'+pack+'/'+band+'.json';
-  const response=await cached(url,async r=>{try{return Array.isArray((await r.json()).puzzles)}catch{return false}});
+  const response=await fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(20000)});
+  if(!response.ok)throw Error('Rated pack unavailable. Build the static packs from the Lichess export.');
   const data=await response.json(),items=data.puzzles||[];
   if(!items.length)throw Error('This pack has no puzzles in this rating band yet. Try another band or pack.');
   const key=ratedSeenKey(pack,band);let seen=[];
