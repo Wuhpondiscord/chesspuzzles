@@ -89,6 +89,7 @@ async function init(){
   if(!Chess){const js=await cached(lib);const mod=URL.createObjectURL(await js.blob());Chess=(await import(mod)).Chess;URL.revokeObjectURL(mod);}
   game=new Chess();render();
  }catch(e){$('engine').textContent='Unavailable';msg('Chess.js could not load: '+e.message);return}
+ $('new').disabled=false;
  $('engine').textContent='Checking Stockfish cache…';
  try{
   await startEngine();$('engine').textContent='Stockfish 19 Lite · ready';
@@ -152,6 +153,7 @@ async function generateRated(){
   msg((restarted?'Pack completed; beginning a fresh round. ':'')+'Find the best move. Puzzle rating '+Number(choice.rating).toLocaleString()+'.');
  }catch(e){msg(e.message)}finally{setBusy(false)}
 }
+async function generate(){return $('experience').value==='rated'?generateRated():generateGenerated()}
 async function generateGenerated(){
  if(busy)return;setBusy(true);finished=true;selected=null;puzzle=null;
  const mode=$('mode').value,d=+$('difficulty').value,depth=[9,12,15][d];
@@ -240,7 +242,7 @@ $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
 $('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')};
 $('solution').onclick=async()=>{
  if(busy||!puzzle)return;
- const g=new Chess(finished?puzzle.fen:game.fen()),line=[];
+ const g=new Chess(finished||puzzle.isRated?puzzle.fen:game.fen()),line=[];
  const pv=puzzle.mode==='opening'||!puzzle.rows?.length?[puzzle.accepted[0]]:puzzle.rows[0].pv;
  finished=true;setBusy(true);
  try{
