@@ -65,9 +65,15 @@ async function startEngine(){
    $('engine').textContent='Loading Stockfish…';
    const [script,wasm]=await Promise.all([cached(base+'.js',validScript),cached(base+'.wasm',validWasm)]);
    const wasmURL=URL.createObjectURL(new Blob([await wasm.arrayBuffer()],{type:'application/wasm'}));
-   const engineURL=URL.createObjectURL(new Blob([await script.text()],{type:'text/javascript'}));
+   // Stockfish resolves its WASM file relative to the worker script. A blob worker
+   // has no CDN directory, so point the engine's WASM filename at our cached blob.
+   const wasmFilename=base.slice(base.lastIndexOf('/')+1)+'.wasm';
+   const scriptText=await script.text();
+   if(!scriptText.includes(wasmFilename))throw Error('Stockfish script does not reference the expected WASM file: '+wasmFilename);
+   const patchedScript=scriptText.replaceAll(wasmFilename,wasmURL);
+   const engineURL=URL.createObjectURL(new Blob([patchedScript],{type:'text/javascript'}));
    engineURLs=[engineURL,wasmURL];
-   worker=new Worker(engineURL+'#'+encodeURIComponent(wasmURL));
+   worker=new Worker(engineURL);
    worker.onmessage=e=>{for(const line of String(e.data).split(/\r?\n/))listener?.(line.trim())};
    worker.onerror=e=>{engineReject?.(Error(e.message||'Worker failed'))};
    await command(['uci'],s=>s==='uciok',20000);
