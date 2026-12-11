@@ -9,7 +9,7 @@ const sfSources=[
 const pieceSources=['https://assets-themes.chess.com/image/ejgfv/150/','https://images.chesscomfiles.com/chess-themes/pieces/neo/150/'];
 const lib=cdn+'chess.js@1.4.0/dist/esm/chess.js';
 let engineReject;
-let Chess,worker,listener,game,puzzle,selected,flipped=false,busy=false,finished=false;
+let Chess,worker,listener,game,puzzle,selected,hintedTarget,flipped=false,busy=false,finished=false;
 let stats={solved:0,attempts:0,streak:0};
 try{Object.assign(stats,JSON.parse(localStorage.getItem('chesslab-stats')||'{}'))}catch{}
 function save(){for(const k of Object.keys(stats))$(k).textContent=stats[k];try{localStorage.setItem('chesslab-stats',JSON.stringify(stats))}catch{}}
@@ -19,6 +19,7 @@ const uci=m=>m.from+m.to+(m.promotion||'');
 const play=(g,s)=>g.move({from:s.slice(0,2),to:s.slice(2,4),promotion:s[4]||'q'});
 const clone=g=>new Chess(g.fen());
 const pieces={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
+document.head.insertAdjacentHTML('beforeend','<style>#board .hint-target{box-shadow:inset 0 0 0 5px #4bd38a!important}</style>');
 function render(){
  $('board').replaceChildren();
  if(!game)return;
@@ -26,7 +27,7 @@ function render(){
  let targets=selected?game.moves({square:selected,verbose:true}).map(m=>m.to):[];
  for(const rank of ranks)for(const file of files){
   const sq=file+rank,p=game.get(sq),b=document.createElement('button');
-  b.className='sq '+((file.charCodeAt(0)+Number(rank))%2?'light':'dark')+(p?(p.color==='w'?' white':' black'):'')+(selected===sq?' selected':'')+(targets.includes(sq)?' legal':'');
+  b.className='sq '+((file.charCodeAt(0)+Number(rank))%2?'light':'dark')+(p?(p.color==='w'?' white':' black'):'')+(selected===sq?' selected':'')+(hintedTarget===sq?' hint-target':'')+(targets.includes(sq)?' legal':'');
   if(p){
    b.classList.add('occupied');
    const img=document.createElement('img');img.className='piece-image';img.alt='';img.draggable=false;
@@ -37,7 +38,13 @@ function render(){
   b.setAttribute('aria-label',sq+(p?' '+p.color+' '+p.type:''));
   if(file===files[0]){const c=document.createElement('span');c.className='coord rank';c.textContent=rank;b.append(c)}
   if(rank===ranks[7]){const c=document.createElement('span');c.className='coord file';c.textContent=file;b.append(c)}
-  b.onclick=()=>clickSquare(sq);$('board').append(b);
+  b.draggable=Boolean(p&&p.color===game.turn());
+  b.onclick=()=>clickSquare(sq);
+  b.ondragstart=e=>{if(busy||finished||!puzzle){e.preventDefault();return}selected=sq;e.dataTransfer?.setData('text/plain',sq);if(e.dataTransfer)e.dataTransfer.effectAllowed='move'};
+  b.ondragover=e=>{if(selected)e.preventDefault()};
+  b.ondrop=e=>{e.preventDefault();const from=e.dataTransfer?.getData('text/plain')||selected;if(from){selected=from;clickSquare(sq)}};
+  b.ondragend=()=>{if(!busy&&selected===sq){selected=null;render()}};
+  $('board').append(b);
  }
  $('turn').textContent=(game.turn()==='w'?'White':'Black')+' to move';
  $('history').textContent=game.history().join(' ')||'No moves yet';
@@ -65,9 +72,15 @@ async function startEngine(){
    $('engine').textContent='Loading Stockfish…';
    const [script,wasm]=await Promise.all([cached(base+'.js',validScript),cached(base+'.wasm',validWasm)]);
    const wasmURL=URL.createObjectURL(new Blob([await wasm.arrayBuffer()],{type:'application/wasm'}));
-   const engineURL=URL.createObjectURL(new Blob([await script.text()],{type:'text/javascript'}));
+   // Stockfish resolves its WASM file relative to the worker script. A blob worker
+   // has no CDN directory, so point the engine's WASM filename at our cached blob.
+   const wasmFilename=base.slice(base.lastIndexOf('/')+1)+'.wasm';
+   const scriptText=await script.text();
+   if(!scriptText.includes(wasmFilename))throw Error('Stockfish script does not reference the expected WASM file: '+wasmFilename);
+   const patchedScript=scriptText.replaceAll(wasmFilename,wasmURL);
+   const engineURL=URL.createObjectURL(new Blob([patchedScript],{type:'text/javascript'}));
    engineURLs=[engineURL,wasmURL];
-   worker=new Worker(engineURL+'#'+encodeURIComponent(wasmURL));
+   worker=new Worker(engineURL);
    worker.onmessage=e=>{for(const line of String(e.data).split(/\r?\n/))listener?.(line.trim())};
    worker.onerror=e=>{engineReject?.(Error(e.message||'Worker failed'))};
    await command(['uci'],s=>s==='uciok',20000);
@@ -115,10 +128,10 @@ function randomEndgame(mode,d){
 let seen=new Set();try{seen=new Set(JSON.parse(localStorage.getItem('chesslab-seen')||'[]'))}catch{}
 function remember(fen){seen.add(fen.split(' ').slice(0,4).join(' '));try{localStorage.setItem('chesslab-seen',JSON.stringify([...seen].slice(-500)))}catch{}}
 const fresh=g=>!seen.has(g.fen().split(' ').slice(0,4).join(' '));
-function setBusy(v){busy=v;for(const id of ['new','reset','hint','solution'])$(id).disabled=v}
+function setBusy(v){busy=v;$('new').disabled=v||!worker;for(const id of ['reset','hint','solution'])$(id).disabled=v||!puzzle}
 async function generate(){
  if(busy)return;setBusy(true);finished=true;selected=null;puzzle=null;
- const mode=$('mode').value,d=+$('difficulty').value,depth=[9,12,15][d];
+ const mode=$('mode').value,d=+$('difficulty').value,depth=[10,13,16][d];
  try{
  let candidate=null;
  if(mode==='opening'){
@@ -131,20 +144,21 @@ async function generate(){
  let g=seed();
  for(let i=0;i<150;i++){
  msg('Generating '+mode+' puzzle… candidate '+(i+1)+'/150');
- if(mode==='mate'||mode==='endgame')g=randomEndgame(mode,d);
+ if(mode==='endgame')g=randomEndgame(mode,d);
  else{
- if(g.isGameOver()||g.history().length>85)g=seed();
+ if(g.isGameOver()||g.history().length>(mode==='mate'?70:85))g=seed();
  const moves=g.moves({verbose:true});if(!moves.length){g=seed();continue}g.move(pick(moves));
- if(g.isGameOver()||g.history().length<10)continue;
+ if(g.isGameOver()||g.history().length<(mode==='mate'?18:10))continue;
+ if(mode==='mate'&&g.board().flat().filter(Boolean).length<8)continue;
  }
  if(!fresh(g))continue;
  if(mode==='defend'&&!g.isCheck())continue;
- if(mode==='mate'&&d===0&&!g.moves({verbose:true}).some(m=>m.san.endsWith('#')))continue;
+ 
  const rows=await analyze(g,mode==='mate'?Math.max(depth,13):depth);
  if(!rows.length)continue;
  const best=rows[0],gap=rows[1]?value(best)-value(rows[1]):99999;
  let ok=false,title='';
- if(mode==='mate'){ok=best.kind==='mate'&&best.score===[1,2,3][d];title='Find mate in '+[1,2,3][d]}
+ if(mode==='mate'){const length=Math.abs(best.score);ok=best.kind==='mate'&&length>=[1,2,3][d]&&length<=[4,6,8][d]&&(d===0||gap>=[0,25,50][d]);title='Find a forced checkmate'}
  if(mode==='defend'){ok=(best.kind==='cp'&&best.score>-600)&&(d===0||gap>=[0,50,100][d]);title='Escape check with the best defense'}
  if(mode==='tactic'){ok=gap>=[80,120,180][d]&&value(best)>-200;title='Find the strongest move'}
  if(mode==='endgame'){ok=best.kind==='mate'&&best.score>0;title='Convert a winning endgame'}
@@ -156,12 +170,13 @@ async function generate(){
  }
  if(!candidate)throw Error('No matching position found. Try again or select another difficulty.');
  puzzle={...candidate,fen:candidate.g.fen(),initialAccepted:candidate.accepted.slice(),initialRows:candidate.rows,depth,player:candidate.g.turn()};
- remember(puzzle.fen);restart();msg('Your move. Select a piece, then its destination.');
+ remember(puzzle.fen);restart();msg('Your move. Click a piece and its destination, or drag the piece to a square.');
  }catch(e){msg(e.message)}finally{setBusy(false)}
 }
 function restart(){if(!puzzle)return;game=new Chess(puzzle.fen);puzzle.accepted=puzzle.initialAccepted.slice();puzzle.rows=puzzle.initialRows;selected=null;finished=false;flipped=puzzle.player==='b';$('task').textContent=puzzle.title;render()}
 async function clickSquare(sq){
  if(busy||finished||!puzzle)return;
+ hintedTarget=null;
  const p=game.get(sq);
  if(p?.color===game.turn()){selected=selected===sq?null:sq;render();return}
  if(!selected)return;
@@ -187,7 +202,19 @@ async function clickSquare(sq){
 function win(){finished=true;stats.solved++;stats.streak++;save();msg('Correct! Puzzle solved. Generate another or retry.')}
 $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
-$('hint').onclick=()=>{if(!busy&&puzzle&&!finished){selected=puzzle.accepted[0].slice(0,2);render();msg('Try moving the highlighted piece.')}};
-$('solution').onclick=()=>{if(!busy&&puzzle&&!finished){const g=clone(game);let line=[];const pv=puzzle.mode==='opening'?[puzzle.accepted[0]]:puzzle.rows[0].pv;for(const s of pv.slice(0,8)){try{line.push(play(g,s).san)}catch{break}}finished=true;stats.streak=0;save();msg('Solution: '+line.join(' '));}};
+$('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')};
+$('solution').onclick=async()=>{
+ if(busy||!puzzle)return;
+ const g=new Chess(finished?puzzle.fen:game.fen()),line=[];
+ const pv=puzzle.mode==='opening'||!puzzle.rows?.length?[puzzle.accepted[0]]:puzzle.rows[0].pv;
+ finished=true;setBusy(true);
+ try{
+  for(const s of pv.slice(0,12)){
+   try{line.push(play(g,s).san);game=new Chess(g.fen());render();await new Promise(resolve=>setTimeout(resolve,450))}
+   catch{break}
+  }
+  stats.streak=0;save();msg('Solution: '+line.join(' ')+'. Retry to play it again.');
+ }finally{setBusy(false)}
+};
 $('retry-engine').onclick=init;
 init();
