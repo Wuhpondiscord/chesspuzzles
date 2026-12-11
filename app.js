@@ -202,7 +202,7 @@ async function clickSquare(sq){
 function win(){finished=true;stats.solved++;stats.streak++;save();msg('Correct! Puzzle solved. Generate another or retry.')}
 $('new').onclick=generate;$('flip').onclick=()=>{flipped=!flipped;render()};
 $('reset').onclick=()=>{if(!busy&&puzzle){restart();msg('Try again.')}};
-$('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')}};
+$('hint').onclick=()=>{if(busy||!puzzle)return;if(finished)restart();selected=puzzle.accepted[0].slice(0,2);hintedTarget=puzzle.accepted[0].slice(2,4);render();msg('Move the highlighted piece to the green square.')};
 $('solution').onclick=async()=>{
  if(busy||!puzzle)return;
  const g=new Chess(finished?puzzle.fen:game.fen()),line=[];
