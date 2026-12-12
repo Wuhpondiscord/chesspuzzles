@@ -35,3 +35,13 @@ In GitHub, open Settings > Pages, choose Deploy from a branch, select `main / (r
 - Piece theme reference: [chess.com boards and pieces](https://github.com/GiorgioMegrelli/chess.com-boards-and-pieces).
 
 First visit requires network access to the dependency CDN. Browser storage can be evicted; local progress and no-repeat history are stored in localStorage.
+
+## Training plans and playlists
+
+Open Training from the header over HTTPS. Replay both sides of a finished game on the local board, select your color and time control, and optionally enter an opponent name. There is no automatic capture of games from other sites. Saved games are shared across this browser profile. Reviews compare your played moves to depth 10 Stockfish suggestions using a 140 centipawn threshold and special scores for mate. Theme estimates are heuristic. The last named position identifies the opening, including transpositions. Opponent trends use at least three locally logged games with that side and family.
+
+Opening catalog: [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0), a.tsv through e.tsv concatenated without headers. Some opening names may have no Lichess puzzle set.
+
+Connect using Lichess OAuth PKCE with puzzle:read. Access is kept in session storage. Disconnect clears this tab's access, while local lists remain. To revoke a grant use Lichess account settings. Each connected account has separate lists, plans and a rolling 30-day puzzle history in local storage. Browser storage does not sync across devices.
+
+Generate playlist and Add more are the only puzzle insertion paths. Lichess supplies an opening or theme batch at relative difficulty. Opening batches prefer the chosen tactic when available. Review draws from synced misses. Create an empty plan, add existing playlists, and move them up to reorder. Results sync on connection, page load with an active session, return from practice or manual sync. Only matching activity dated after insertion counts. Lichess may not expose every retry or linked puzzle result. A link click never counts as a solve. No results are submitted by Chess Lab.

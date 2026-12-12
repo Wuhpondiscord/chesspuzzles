@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Training · Chess Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:20px;max-width:1100px;background:#11161d;color:#eef3fa;font:16px/1.5 system-ui}
+header,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+section,details{padding:20px;margin:16px 0;background:#1b232d;border:1px solid #34414f;border-radius:14px}
+h1,h2,h3,p{margin:0 0 10px}h2{font-size:20px}a,summary{color:#94dbb6}button,summary{cursor:pointer}
+small,label,p,output{color:#bcc9d6}input,select,button{font:inherit;padding:8px;background:#273341;color:inherit;border:1px solid #516172;border-radius:7px;max-width:100%}
+button.primary{background:#95dab6;color:#142a23;font-weight:bold}button:disabled{opacity:.55;cursor:wait}
+label{display:grid;gap:4px;min-width:0}fieldset{border:none;min-width:0;margin:0;padding:0}
+#grid{display:grid;grid-template-columns:1fr 1.25fr;gap:16px}#grid>*{min-width:0}
+#board{display:grid;grid-template-columns:repeat(8,1fr);margin:10px 0;max-width:450px}
+#board button{padding:0;border:0;border-radius:0;aspect-ratio:1;color:#162029;background:#efd8b2;font:clamp(20px,5vw,38px)/1 serif}
+#board .dark{background:#b58863}#board .white{color:white;text-shadow:0 1px 3px black}#board .picked{box-shadow:inset 0 0 0 4px #1f7552}
+#notice{display:block;margin:12px 0;color:#ffd596}progress{accent-color:#95dab6;width:100%}li{margin:7px 0}article{border-top:1px solid #425264;padding:12px 0}summary{font-weight:bold}
+@media(max-width:740px){#grid{display:block}body{padding:12px}section,details{padding:14px}#board button{font-size:8vw}}
+</style>
+<header><h1>Chess Lab · Training</h1><a href="./">Back to practice</a></header>
+<div class="row"><button id="login">Connect Lichess</button><button id="sync" disabled>Sync results</button><span id="identity"></span></div>
+<small>Read-only puzzle access. Saved on this browser. Use the same Lichess account when solving.</small>
+<output id="notice" role="status"></output>
+<section><h2>Next session</h2><div id="focus"></div><small id="summary"></small></section>
+<details><summary>Log a finished game</summary>
+<p>Replay both sides on the board. Save once the game is over. Stockfish reviews your moves locally.</p>
+<fieldset id="entry">
+<div class="row"><label>Your side<select id="side"><option value="w">White</option><option value="b">Black</option></select></label>
+<label>Time control<select id="speed"><option>Rapid</option><option>Blitz</option><option>Bullet</option><option>Classical</option><option>Other</option></select></label>
+<label>Opponent (optional)<input id="opponent" maxlength="40"></label></div>
+<div id="grid"><div id="board"></div><div><p id="log"></p><div class="row"><button id="undo">Undo</button><button id="save" class="primary">Save finished game</button></div></div></div></fieldset>
+<output id="engine"></output></details>
+<details><summary>Game patterns and reviews</summary><div id="reviews"></div></details>
+<section><h2>Build a playlist</h2>
+<fieldset id="builder"><div class="row">
+<label>Name (optional)<input id="name" maxlength="60"></label>
+<label>Focus<select id="theme"></select></label>
+<label>Opening family (optional)<input id="family" list="families" placeholder="Any opening"><datalist id="families"></datalist></label>
+<label>Difficulty<select id="difficulty"><option>easiest</option><option>easier</option><option selected>normal</option><option>harder</option><option>hardest</option></select></label>
+<label>Puzzles per batch<input id="size" type="number" min="1" max="20" value="5"></label></div>
+<p>Opening sets prioritize matching themes. Review uses recent misses at their original ratings. Add more uses the saved focus and difficulty with the batch size above.</p>
+<button class="primary" id="generate">Generate playlist</button></fieldset></section>
+<section><h2>Training plans</h2><p>Group saved playlists in the order you want to practice.</p>
+<div class="row"><input id="planName" placeholder="Plan name" aria-label="Plan name" maxlength="60"><button id="plan">Create empty plan</button></div><div id="plans"></div></section>
+<section><h2>Playlists</h2><p>Open each puzzle here and solve on Lichess. Return to sync recorded results. Opening a link alone leaves it pending.</p><div id="lists"></div></section>
+<small>Opening names from <a href="https://github.com/lichess-org/chess-openings">Lichess (CC0)</a>. Analysis by <a href="https://github.com/nmrugg/stockfish.js">Stockfish</a>.</small>
+<script type="module" src="./training.js"></script></html>
